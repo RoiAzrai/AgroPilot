@@ -1,0 +1,34 @@
+{
+  "next": [
+    {
+      "id": 900003,
+      "url": "https://github.com/advisories/GHSA-fixture-high",
+      "title": "FIXTURE: high advisory on every next version",
+      "severity": "high",
+      "vulnerable_versions": ">=0.0.0",
+      "cwe": [
+        "CWE-20"
+      ],
+      "cvss": {
+        "score": 7.5,
+        "vectorString": null
+      }
+    }
+  ],
+  "minimatch": [
+    {
+      "id": 900004,
+      "url": "https://github.com/advisories/GHSA-fixture-moderate",
+      "title": "FIXTURE: moderate advisory",
+      "severity": "moderate",
+      "vulnerable_versions": ">=0.0.0",
+      "cwe": [
+        "CWE-20"
+      ],
+      "cvss": {
+        "score": 5.3,
+        "vectorString": null
+      }
+    }
+  ]
+}
