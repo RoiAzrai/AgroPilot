@@ -86,6 +86,12 @@ def test_get_crop_rejects_skill_name_pepper():
         get_crop("pepper")
 
 
+@pytest.mark.parametrize("i, s", [(0, "not_planted"), (-5, "not_planted"), (136, "ended")])
+def test_kc_outside_the_season_raises(i, s):
+    with pytest.raises(ValueError, match=f"no Kc for stage '{s}' \\(day {i}\\)"):
+        kc(TOMATO, i)
+
+
 @pytest.mark.parametrize("i", [0, -5])
 def test_root_depth_before_planting_raises(i):
     with pytest.raises(ValueError):

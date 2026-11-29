@@ -324,6 +324,19 @@ async def test_bad_plot_is_unexpected(fake, up, edit):
         await up.get_plot(PLOT_ID)
 
 
+async def test_plot_with_impossible_planting_date_is_unexpected(fake, up):
+    # Matches the YYYY-MM-DD shape, but February has no 30th.
+    fake.edit("plot", put(planting_date="2031-02-30"))
+    with pytest.raises(UnexpectedUpstream, match="registry-service: planting_date is not a real date"):
+        await up.get_plot(PLOT_ID)
+
+
+async def test_forecast_with_impossible_date_is_unexpected(fake, up):
+    fake.edit("forecast", day(0, date="2031-02-30"))
+    with pytest.raises(UnexpectedUpstream, match="weather-service: date is not a real date"):
+        await up.get_forecast(31.25, 34.79, 3)
+
+
 @pytest.mark.parametrize(
     "edit",
     [put(available_water_mm_per_m=0), put(available_water_mm_per_m=-5), put(available_water_mm_per_m="83"),
