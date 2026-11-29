@@ -155,7 +155,9 @@ def test_422_bad_bucket_start(client, fake, value):
 @pytest.mark.parametrize("value", ["0", "1", "0.5"])
 def test_bucket_start_edges_accepted(client, fake, value):
     case1(fake)
-    assert client.get(plan_url(bucket_start=value)).status_code == 200
+    response = client.get(plan_url(bucket_start=value))
+    assert response.status_code == 200
+    assert response.json()["bucket_start"] == float(value)
 
 
 def test_unknown_crop_is_422_with_data_problem_detail(client, fake):
@@ -173,11 +175,13 @@ def test_plot_404_is_404_not_found(client, fake):
 
 
 def test_unknown_route_404(client):
-    assert_problem(client.get("/v1/nothing"), 404, "NOT_FOUND")
+    body = assert_problem(client.get("/v1/nothing"), 404, "NOT_FOUND")
+    assert body["detail"] == "No route matches /v1/nothing"
 
 
 def test_wrong_method_405_validation(client):
-    assert_problem(client.post(plan_url()), 405, "VALIDATION")
+    body = assert_problem(client.post(plan_url()), 405, "VALIDATION")
+    assert body["detail"] == f"POST is not allowed on /v1/plots/{PLOT_ID}/plan"
 
 
 FAILURES = {

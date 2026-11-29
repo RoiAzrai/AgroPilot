@@ -120,12 +120,14 @@ def test_check_order_ended_plot_with_future_date_still_422(client, fake):
 
 def test_422_before_planting(client, fake):
     fake.bodies["plot"]["planting_date"] = planted(10)
-    assert_problem(client.get(url(days_back(12))), 422, "VALIDATION")
+    body = assert_problem(client.get(url(days_back(12))), 422, "VALIDATION")
+    assert body["detail"] == "last_irrigation is before the planting date"
 
 
 def test_422_more_than_92_days_back(client, fake):
     fake.bodies["plot"]["planting_date"] = planted(130)
-    assert_problem(client.get(url(days_back(93))), 422, "VALIDATION")
+    body = assert_problem(client.get(url(days_back(93))), 422, "VALIDATION")
+    assert body["detail"] == "last_irrigation is more than 92 days ago"
 
 
 def test_92_days_back_is_allowed(client, fake):
