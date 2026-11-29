@@ -1,0 +1,131 @@
+name: frontend
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Same pin as the Python workflows (the e2e job runs the three services).
+env:
+  UV_PYTHON: "3.12"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+defaults:
+  run:
+    working-directory: services/frontend
+
+jobs:
+  check:
+    name: frontend / lint, unit tests, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      # The app refuses to start without these. Values are placeholders: the build
+      # calls no service.
+      - name: Build
+        env:
+          REGISTRY_URL: http://127.0.0.1:8000
+          WEATHER_URL: http://127.0.0.1:8001
+          PLANNER_URL: http://127.0.0.1:8002
+          REGISTRY_TIMEOUT_MS: "5000"
+          PLANNER_TIMEOUT_MS: "12000"
+          HEALTH_TIMEOUT_MS: "2000"
+          PHOTO_TIMEOUT_MS: "45000"
+        run: npm run build
+
+  audit:
+    name: frontend / audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The fixtures prove the threshold even while the real lockfile is clean.
+      - name: Audit gate self-test (fixtures)
+        run: bash ../../ci/audit/selftest_npm.sh .
+
+      # Fails only on a critical advisory; npm prints the other findings.
+      - name: Audit dependencies
+        run: npm audit --audit-level=critical
+
+  e2e:
+    name: frontend / e2e (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Install Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/frontend/package-lock.json
+
+      - name: Install the Python services
+        run: |
+          for service in registry-service weather-service planner-service; do
+            (cd "../$service" && uv sync --locked)
+          done
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build
+        env:
+          REGISTRY_URL: http://127.0.0.1:8000
+          WEATHER_URL: http://127.0.0.1:8001
+          PLANNER_URL: http://127.0.0.1:8002
+          REGISTRY_TIMEOUT_MS: "5000"
+          PLANNER_TIMEOUT_MS: "12000"
+          HEALTH_TIMEOUT_MS: "2000"
+          PHOTO_TIMEOUT_MS: "45000"
+        run: npm run build
+
+      # playwright.config.ts starts the whole stack on its own ports: registry on a fresh
+      # seeded SQLite file, weather on a local fake Open-Meteo, the planner, the frontend.
+      - name: Playwright
+        run: npx playwright test
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            services/frontend/playwright-report/
+            services/frontend/test-results/
