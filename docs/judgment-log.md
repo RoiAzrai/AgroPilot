@@ -824,3 +824,49 @@ and why.
   - "Season ended" from day 136, and then the PATCH is repeated.
   - A setup step that fails leaves the plot "Season ended", and the flow test
     fails, as it should.
+
+## 53. P3: one deploy run brings up the whole stack, PostgreSQL in Docker
+- **Decided (2026-11-29):** `deploy/deploy.sh` provisions the server on every run and
+  then deploys the commit. The full procedure, the runbook and the rehearsal are in
+  `deploy/README.md`.
+  - PostgreSQL 18 runs as the official `postgres:18` image: container
+    `agropilot-postgres`, named volume `agropilot-pgdata` at `/var/lib/postgresql` (the
+    18+ `VOLUME`), published on 127.0.0.1:5432. UTF8 with `C.UTF-8` (libc), like the
+    former native cluster. The script checks for exactly one mount.
+  - The database state is kept in marker files in `~/.agropilot-deploy/`, not in a
+    table (the schema is fixed): `db-initialized` and `db-bootstrap-pending`. A seed runs
+    only when native PostgreSQL is not installed, the volume is new or this pipeline's own,
+    and the database has no tables. The existing data is moved once, by hand, with
+    `pg_dump` and `pg_restore`, compared table by table in byte order.
+  - The units and the four `.env` files are heredocs in `deploy.sh`, so the commit whose
+    script runs decides what is installed, also during a rollback. They have the keys
+    of `.env.example` at 32b7fd4 and nothing more.
+  - Docker, Node 22 and npm come from Ubuntu 26.04's own packages. uv is pinned to
+    0.13.9. Every `uv` call uses Python 3.12 (`UV_PYTHON`), which replaces the 3.14
+    `.venv`s on the server.
+  - Provision checks everything first (exit 3, nothing changed). Then it writes, keeping
+    a backup of each replaced file. If it fails, it restores those files and leaves the
+    running services alone (new exit code 4).
+  - `npm run build` runs on every deploy.
+  - A rehearsal on a temporary server, without an IAM role and on a throwaway branch, runs
+    the same reusable workflow before the merge.
+- **Why:** P3 asks for one run that works on a clean machine and on a server deployed 20
+  times, and for re-runs that put an older commit back.
+  - The automatic rollback runs the new script's steps on the old commit, so the new
+    units and `.env` files must run the old code. That is why no `.env` key may be added.
+  - Native PostgreSQL stays installed (masked) after the migration, so an empty
+    database is never seeded on the production server, even if a marker is lost.
+  - Python 3.12 is installed during provision, before `git reset`: a failed download
+    ends in exit 4, not in a failed release and a rollback that would fail the same way.
+  - When docker is installed but its daemon does not answer, the run refuses (exit 3)
+    before the state table, because a silent daemon looks like "no volume".
+- **Known limits and deviations (in the PR):**
+  - Port 3000 is open to everyone only during the demo window. Otherwise it is open
+    to one /32.
+  - The IAM role is `roi-agropilot-registry`.
+  - The registry connects as `agropilot`, the container's superuser.
+  - A re-run of a deploy from before this pipeline refuses (exit 3), because its
+    preflight requires native PostgreSQL.
+  - The frontend is down during each build.
+  - `POSTGRES_PASSWORD` is in the argv of the SSH session's shell while a deploy runs
+    (appleboy/ssh-action sends `envs` as `export` lines).
