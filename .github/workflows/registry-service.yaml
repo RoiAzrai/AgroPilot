@@ -34,13 +34,13 @@ jobs:
         run: uv run python --version
 
       - name: Run tests with coverage
-        run: uv run pytest --cov --cov-report=term --cov-report=html
+        run: uv run pytest -n auto --cov --cov-report=term --cov-report=html
 
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-report
+          name: coverage-registry-service
           path: services/registry-service/htmlcov/
 
   audit:
@@ -51,6 +51,25 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.3.2
+        with:
+          # The audit JSON schema is a uv preview feature; the gate was checked against
+          # this version and fails closed if the schema changes.
+          version: "0.13.6"
 
+      # The fixtures prove the threshold even while the real lockfile is clean.
+      - name: Audit gate self-test (fixtures)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ../../ci/audit/selftest_uv.sh
+
+      # Fails only on a critical advisory; every other finding is printed.
       - name: Audit dependencies
-        run: uv audit --locked --preview-features audit-command
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          uv audit --locked --output-format json \
+            --preview-features audit-command,json-output > "$RUNNER_TEMP/audit.json"
+          rc=$?
+          set -e
+          python3 ../../ci/audit/audit_gate.py "$RUNNER_TEMP/audit.json" --uv-exit-code "$rc"

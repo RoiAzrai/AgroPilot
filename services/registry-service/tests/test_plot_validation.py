@@ -118,7 +118,10 @@ def test_real_clock_is_within_bounds():
 
 @pytest.mark.parametrize("plot_id", [NORTH_BLOCK, EAST_BLOCK, WEST_BLOCK, GREENHOUSE])
 def test_every_seeded_plot_still_passes(client, plot_id):
-    assert client.patch(f"/v1/plots/{plot_id}", json={}).status_code == 200
+    before = client.get(f"/v1/plots/{plot_id}").json()
+    response = client.patch(f"/v1/plots/{plot_id}", json={})
+    assert response.status_code == 200
+    assert response.json() == before
 
 
 def test_spec_example_body_is_still_created(client):

@@ -11,6 +11,8 @@ NORTH_BLOCK = "c8f3d1b0-4d2e-5a1b-8b22-1d6e3f702002"  # Demo cooperative
 EAST_BLOCK = "d9a4e2c1-5e3f-4b6a-9c33-2e7f4a803003"  # Demo cooperative
 WEST_BLOCK = "e0b5f3d2-6f40-4c7b-8d44-3f8a5b914004"  # East farm
 GREENHOUSE = "f1c6a4e3-7051-4d8c-9e55-4a9b6c025005"  # East farm
+# Not in the seed. A constant (not uuid4()) so every xdist worker collects the same test ids.
+UNKNOWN_FARM = "0f5e8a3c-2b1d-4c6e-9a7f-1d2c3b4a5e6f"
 
 PLOT_KEYS = {
     "id", "farm_id", "name", "area_m2", "crop_id", "planting_date", "soil_id",
@@ -152,7 +154,7 @@ def test_create_rejects_invalid_body(client, all_plots, body):
 @pytest.mark.parametrize(
     ("field", "value", "detail"),
     [
-        ("farm_id", str(uuid4()), "Unknown farm"),
+        ("farm_id", UNKNOWN_FARM, "Unknown farm"),
         ("crop_id", "cucumber", "Unknown crop"),
         ("soil_id", "peat", "Unknown soil"),
         ("emitter_id", "dripnet-pc-9.9", "Unknown emitter"),
@@ -178,6 +180,11 @@ def test_same_name_in_other_farm_is_allowed(client):
         "/v1/plots", json={**SPEC_BODY, "farm_id": EAST_FARM, "name": "North block"}
     )
     assert response.status_code == 201
+    created = response.json()
+    assert (created["farm_id"], created["name"]) == (EAST_FARM, "North block")
+    assert client.get(f"/v1/plots/{created['id']}").json() == created
+    # The original North block in the other farm is untouched.
+    assert client.get(f"/v1/plots/{NORTH_BLOCK}").json()["farm_id"] == DEMO_COOPERATIVE
 
 
 def test_patch_changes_only_the_sent_field(client):

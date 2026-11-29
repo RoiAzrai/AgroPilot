@@ -81,6 +81,12 @@ def test_validation_422(client, fake_provider, query):
 def test_boundaries_200(client, query):
     response = client.get(f"{FORECAST}?{query}")
     assert response.status_code == 200
+    params = dict(part.split("=") for part in query.split("&"))
+    body = response.json()
+    assert body["lat"] == float(params["lat"])
+    assert body["lon"] == float(params["lon"])
+    if "days" in params:
+        assert len(body["days"]) == int(params["days"])
 
 
 def test_days_count(client):
@@ -129,7 +135,8 @@ def test_unknown_route_404(client):
 
 
 def test_wrong_method_405(client):
-    assert_problem(client.post(FORECAST, params=POINT), 405, "VALIDATION")
+    body = assert_problem(client.post(FORECAST, params=POINT), 405, "VALIDATION")
+    assert body["detail"] == "POST is not allowed on /v1/forecast"
 
 
 def test_bug_is_500_without_details(monkeypatch, caplog, fake_provider, clock):

@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 
 import boto3
-import boto3.session
+import botocore.httpsession
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
@@ -47,15 +47,23 @@ def aws_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def no_real_s3(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A test that reaches real boto3 fails instead of calling AWS. Photo tests replace
-    routers.plots._s3_client with a fake."""
+def no_real_aws(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """No test can send a request to AWS, however its boto3/botocore client was made.
 
-    def blocked(*args, **kwargs):
-        raise AssertionError("tests must not create a real boto3 client")
+    Every botocore HTTP request (S3, and the instance-metadata credential lookup) goes
+    through URLLib3Session.send; here it raises and records the URL. moto answers in
+    botocore's before-send event, so a mocked call never gets this far. Returns the
+    blocked URLs, so a test can prove a request was stopped."""
+    blocked: list[str] = []
 
-    monkeypatch.setattr(boto3, "client", blocked)
-    monkeypatch.setattr(boto3.session.Session, "client", blocked)
+    def send(self, request):
+        blocked.append(request.url)
+        raise AssertionError(f"tests must not send real AWS requests: {request.method} {request.url}")
+
+    monkeypatch.setattr(botocore.httpsession.URLLib3Session, "send", send)
+    # boto3.client() reuses one default session, and it caches the credentials it found.
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+    return blocked
 
 
 @pytest.fixture

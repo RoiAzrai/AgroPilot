@@ -802,3 +802,25 @@ and why.
   - No pagination: the list is as long as the farm's photo count.
   - A plot moved to another farm shows up under its current farm.
 
+
+## 52. P3: North block is moved into its season by a PATCH, not a seed change
+- **Decided (2026-11-29):** P3 asks to see today's recommendation for North block,
+  but the seed plants it (tomato, 135 days) on 2026-03-01, so its season has ended.
+  The seed stays unchanged (decision 48). The planting date is changed with the
+  existing `PATCH /v1/plots/{id}` to today − 80 days. The planting day is day 1, so
+  today is season day 81: `mid` (days 71–110). The whole 7-day plan (days 81–87)
+  is in `mid`.
+  - CI: the Playwright setup step (`services/frontend/tests/north-block.setup.ts`)
+    sends the PATCH on every run. "Today" is taken in Asia/Jerusalem, like the
+    forecast.
+  - Production: one manual PATCH after the first green P3 deploy, with the date
+    computed on that day.
+- **Why −80 and not −60:** −60 is season day 61, which is still `dev`. −80 leaves
+  room at both ends: a one-day timezone difference keeps it in `mid`.
+- **Known limits:** it is a data change, not a code change. In production North
+  block shows a recommendation for 55 days, counting the day of the PATCH:
+  - until day 110 in `mid`,
+  - until day 135 in `late`,
+  - "Season ended" from day 136, and then the PATCH is repeated.
+  - A setup step that fails leaves the plot "Season ended", and the flow test
+    fails, as it should.

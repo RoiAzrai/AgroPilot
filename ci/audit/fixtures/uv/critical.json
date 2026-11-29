@@ -1,0 +1,51 @@
+{
+  "schema": {
+    "version": "preview"
+  },
+  "summary": {
+    "audited_packages": 30,
+    "vulnerabilities": 2,
+    "adverse_statuses": 0
+  },
+  "vulnerabilities": [
+    {
+      "dependency": {
+        "name": "h11",
+        "version": "0.16.0"
+      },
+      "id": "GHSA-vqfr-h8mv-ghfj",
+      "display_id": "GHSA-vqfr-h8mv-ghfj",
+      "aliases": [
+        "CVE-2025-43859"
+      ],
+      "summary": "h11 accepts some malformed Chunked-Encoding bodies",
+      "description": "h11 accepts some malformed Chunked-Encoding bodies",
+      "link": "https://github.com/advisories/GHSA-vqfr-h8mv-ghfj",
+      "fix_versions": [
+        "0.16.0"
+      ],
+      "published": "2025-04-24T00:00:00Z",
+      "modified": "2026-01-01T00:00:00Z"
+    },
+    {
+      "dependency": {
+        "name": "starlette",
+        "version": "1.10.0"
+      },
+      "id": "GHSA-f96h-pmfr-66vw",
+      "display_id": "GHSA-f96h-pmfr-66vw",
+      "aliases": [
+        "CVE-2024-47874"
+      ],
+      "summary": "Starlette Denial of service (DoS) via multipart/form-data",
+      "description": "Starlette Denial of service (DoS) via multipart/form-data",
+      "link": "https://github.com/advisories/GHSA-f96h-pmfr-66vw",
+      "fix_versions": [
+        "0.40.0"
+      ],
+      "published": "2025-04-24T00:00:00Z",
+      "modified": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "adverse_statuses": []
+}
