@@ -848,8 +848,8 @@ and why.
     a backup of each replaced file. If it fails, it restores those files and leaves the
     running services alone (new exit code 4).
   - `npm run build` runs on every deploy.
-  - A rehearsal on a temporary server, without an IAM role and on a throwaway branch, runs
-    the same reusable workflow before the merge.
+  - A rehearsal on a temporary server, without an IAM role and on a throwaway branch, can
+    run the same reusable workflow before the merge (optional, not performed: see 54).
 - **Why:** P3 asks for one run that works on a clean machine and on a server deployed 20
   times, and for re-runs that put an older commit back.
   - The automatic rollback runs the new script's steps on the old commit, so the new
@@ -870,3 +870,16 @@ and why.
   - The frontend is down during each build.
   - `POSTGRES_PASSWORD` is in the argv of the SSH session's shell while a deploy runs
     (appleboy/ssh-action sends `envs` as `export` lines).
+
+## 54. P3: no rehearsal on a temporary server
+- **Decided (2026-11-30):** the rehearsal in `deploy/README.md` (R1-R8) was not run.
+  P3 does not require it. The section stays in the README as optional.
+- **What replaces it before the merge:** the migration runbook ends with read-only checks
+  on the production server (step 12): the P3 script's `--preflight` must print
+  `db: marker present` and exit 0, and `last-good-sha` must be 32b7fd4.
+- **Known limits (in the PR):** before the merge, these had not run on any real server:
+  - the clean-machine path,
+  - the first deploy of this pipeline (its first run is the production deploy),
+  - the automatic rollback (its first real run is the demo).
+  `deploy/README.md`, "Not yet run on a real server", lists the rest and what was
+  checked on a laptop only.

@@ -6,8 +6,9 @@ clones the repo if this is a clean machine, fetches the pushed commit, copies **
 commit's** `deploy/deploy.sh` to a private folder and runs it detached (`nohup`),
 streaming its log back to the job. If the SSH session drops, the deploy still finishes.
 
-The same run brings up a clean Ubuntu 26.04 instance and redeploys a server that has
-been deployed many times.
+The same run is built to bring up a clean Ubuntu 26.04 instance and to redeploy a server
+that has been deployed many times. Neither path has run on a real server yet (see
+"Not yet run on a real server").
 
 ```text
 EC2 (Elastic IP), Ubuntu 26.04
@@ -35,7 +36,7 @@ No AWS access keys are written anywhere: boto3 uses the instance's IAM role.
    passwordless sudo, a clone at `/home/ubuntu/AgroPilot`, 1500 MB free disk (plus
    2048 MB when there is no swap yet), and the three inputs above are set and valid.
 3. **Branch check** (changes nothing but git's remote refs): the commit must be on
-   `origin/main`. Only the rehearsal workflow can change that branch, through
+   `origin/main`. Only the optional rehearsal workflow can change that branch, through
    `~/.agropilot-deploy/allowed-branch`; every production run deletes that file.
 4. **Password guard** (changes nothing): if the registry's `.env` already holds a
    PostgreSQL URL, its password must equal `POSTGRES_PASSWORD`. The database keeps
@@ -164,7 +165,13 @@ a seed on the production server even if the marker is deleted by mistake.
 
 EC2 SERVER: `bash /home/ubuntu/AgroPilot/deploy/deploy.sh --preflight` runs the
 preflight and the database plan and changes nothing. Exit 0 means ready, 3 a problem
-(each one is printed). Before the migration it reports state A, as it should.
+(each one is printed). It does not check the three workflow inputs.
+
+Before P3 is merged, the clone is still on 32b7fd4, so that path holds the **old**
+script. Run the P3 copy from runbook step 1 instead:
+`bash ~/.agropilot-deploy/scripts/runbook.sh --preflight`. Before the migration it
+reports state A, as it should. After runbook step 11 it must print
+`db: marker present` and exit 0.
 
 ## Python and the frontend
 
@@ -193,14 +200,24 @@ for the demo and review window, and closed right after (see "Deviations"). 8000-
 ## Migration runbook: native PostgreSQL to the container (once, before merging P3)
 
 Paste the commands one at a time into an interactive bash. `<P3_SHA>` is the full sha of
-the p3 commit that passed the rehearsal; `<server>` is the Elastic IP.
+the p3 commit that will be merged: the head of the P3 pull request, with its checks
+green. `<server>` is the Elastic IP. If p3 gets another commit before the merge and
+`git diff <P3_SHA> <new sha> -- deploy/deploy.sh` is not empty, repeat step 1 and the
+checks in step 12 with the new sha.
 
-**Before you start:** the rehearsal R1-R8 is green, the p3 commit is pushed, merges to
-`main` are frozen, and the manual checks M1-M10 are done.
+**Before you start:**
+- The p3 commit is pushed and the pull request checks are green.
+- Merges to `main` are frozen.
+- The secret `POSTGRES_PASSWORD` is the password in the `DATABASE_URL` of the server's
+  `services/registry-service/.env`. If it differs, the first deploy refuses (exit 3,
+  password guard).
+- The variables `AWS_S3_BUCKET` and `AWS_REGION` are set.
+- You have read "Not yet run on a real server". The rehearsal is optional and was
+  not run. So step 13 is the first time this pipeline runs on any server.
 
 ### Before the maintenance window (no downtime)
 
-1. EC2 SERVER: fetch the rehearsed script and create the folders.
+1. EC2 SERVER: fetch the P3 script and create the folders.
    ```bash
    cd /home/ubuntu/AgroPilot && git fetch origin p3
    P3_SHA=<P3_SHA>
@@ -321,6 +338,13 @@ the p3 commit that passed the rehearsal; `<server>` is the Elastic IP.
     first, it answers 503 until the database is up, then recovers on its own.
 12. **Stable state:** the old code on the container. A push to `main` now would run the
     old script, which refuses (exit 3, native PostgreSQL not active). Keep merges frozen.
+    EC2 SERVER: the checks the first deploy will make (they change nothing).
+    ```bash
+    bash ~/.agropilot-deploy/scripts/runbook.sh --preflight; echo "exit $?"
+    cat ~/.agropilot-deploy/last-good-sha
+    ```
+    Expect `db: marker present` and `exit 0`. `last-good-sha` should be the full sha of
+    32b7fd4. It is the target of the automatic rollback if the first deploy fails.
 13. Merge P3 and watch the deploy job. Expect `db: marker present` and green.
 
 ### The way back
@@ -379,7 +403,11 @@ If P3 was already merged, the code must go back too: re-run the deploy job of 32
 (its preflight now sees native PostgreSQL active). The container and its volume stay
 until you delete them by hand.
 
-## Rehearsal (before the merge, on a temporary server)
+## Rehearsal (optional, not performed)
+
+P3 does not require a rehearsal, and none was run for this pipeline (judgment log 54).
+This section stays for a later change to `deploy.sh`. Nothing else in this file depends
+on it.
 
 The rehearsal runs this pipeline against a temporary instance:
 - Ubuntu 26.04, `roi-` prefix, **no IAM role**;
@@ -415,6 +443,26 @@ Each run is a push to `p3-rehearsal` or a re-run of the last job, unless the tab
 **Cleanup:**
 - AWS: terminate the instance and delete its `roi-` security group and key pair.
 - GitHub: delete the `p3-rehearsal` branch, the `REHEARSAL_*` secrets and variables, and `REHEARSAL_TARGET_SHA`.
+
+## Not yet run on a real server
+
+`deploy.sh` has no automated tests. Before the merge, none of these had run on any server:
+
+- **The clean-machine path:** apt, swap, uv, Docker, state F (new volume, seed, markers),
+  and the clone done by the workflow.
+- **The first deploy of this pipeline:** its first run is the production deploy in
+  runbook step 13.
+- **The automatic rollback** (exit 1). Its first real run is the demo, unless the first
+  deploy fails.
+- Exit 4 (provision restores its files), the refusals B, D and E, a reboot with this
+  pipeline's units, and the swap of the 3.14 `.venv`s for 3.12 on the server.
+
+Checked on a laptop only, with dummy values (2026-11-30):
+- `bash -n deploy/deploy.sh`.
+- The `.env` files that `deploy.sh` writes load in the settings of all three services,
+  both at p3 and at 32b7fd4 (the rollback case).
+- The password guard reads back a password with `/` and `@` in it.
+- `UV_PYTHON=3.12 uv sync --locked` replaces a 3.14 `.venv`.
 
 ## Deviations from the task (state them in the PR)
 
