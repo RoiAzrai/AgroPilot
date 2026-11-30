@@ -550,7 +550,7 @@ wait_pg_ready() {   # over TCP: the entrypoint's temporary init server listens o
 
 check_pg_locale() {
   local got
-  got=$(pg_sql "SELECT pg_encoding_to_char(encoding) || ' ' || datlocprovider || ' ' || datcollate || ' ' || datctype FROM pg_database WHERE datname = current_database()")
+  got=$(pg_sql "SELECT pg_encoding_to_char(encoding) || ' ' || datlocprovider::text || ' ' || datcollate || ' ' || datctype FROM pg_database WHERE datname = current_database()")
   if [[ $got != "$PG_LOCALE_EXPECTED" ]]; then
     log "db: database $PG_DB is '$got', expected '$PG_LOCALE_EXPECTED'"
     return 1

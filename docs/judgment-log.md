@@ -883,3 +883,20 @@ and why.
   - the automatic rollback (its first real run is the demo).
   `deploy/README.md`, "Not yet run on a real server", lists the rest and what was
   checked on a laptop only.
+
+## 55. P3: the first migration attempt failed on the locale check
+- **What failed (2026-11-30):** runbook step 7 (`--start-db`) created the volume and the
+  container, then `check_pg_locale` stopped with `ERROR: operator is not unique:
+  text || "char"`. `pg_database.datlocprovider` has the type `"char"`, and PostgreSQL 18
+  cannot choose a `||` for `text || "char"`. The same check runs in every deploy, so
+  the first P3 deploy would have failed too (exit 4).
+- **Recovery:** "The way back" parts 1 and 2: native PostgreSQL started again, all six
+  tables equal to the baseline, the registry answered. The container `agropilot-postgres`
+  stays stopped (`--restart=no`), and the volume `agropilot-pgdata` holds only an empty
+  cluster (no restore ran). The dump was copied to the laptop with the same sha256.
+- **Fix:** `datlocprovider::text` in that query. The other SQL statements in `deploy.sh`
+  only count rows. Tested on the server against `postgres:18` in a separate container
+  (`roi-pgtest`, port 55432): the old query fails the same way, and the fixed script
+  passes the database path (new volume, restore of the real dump, re-create on the
+  volume, export identical to the native baseline).
+- **Lesson:** no test ran the script's SQL against PostgreSQL 18 before production.
