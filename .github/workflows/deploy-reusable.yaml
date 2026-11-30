@@ -1,0 +1,133 @@
+name: deploy-reusable
+
+# The deploy logic, called by deploy.yaml (production, push to main). A rehearsal
+# workflow on a throwaway branch can call it too, with its own host and secrets
+# (deploy/README.md, "Rehearsal").
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: Branch the commit must be on. Production passes main.
+        type: string
+        required: true
+      rehearsal:
+        description: True only for a rehearsal on a temporary server.
+        type: boolean
+        default: false
+      target_sha:
+        description: Rehearsal only. Deploy this commit with the script of the run's commit.
+        type: string
+        default: ""
+      aws_s3_bucket:
+        type: string
+        required: true
+      aws_region:
+        type: string
+        required: true
+    secrets:
+      host:
+        required: true
+      ssh_key:
+        required: true
+      postgres_password:
+        required: true
+      production_host:
+        description: Rehearsal only. Used to refuse a rehearsal that points at production.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check inputs
+        env:
+          HOST: ${{ secrets.host }}
+          PRODUCTION_HOST: ${{ secrets.production_host }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+          BRANCH: ${{ inputs.branch }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$HOST" ] || fail "the host secret is empty"
+          if [ "$REHEARSAL" = true ]; then
+            [ "$BRANCH" != main ] || fail "a rehearsal cannot deploy from main"
+            [ -n "$PRODUCTION_HOST" ] || fail "a rehearsal needs the production host to compare against"
+            [ "$HOST" != "$PRODUCTION_HOST" ] || fail "the rehearsal host is the production host"
+          else
+            [ "$BRANCH" = main ] || fail "production deploys only from main"
+            [ -z "$TARGET_SHA" ] || fail "production deploys only the run's own commit"
+          fi
+          if [ -n "$TARGET_SHA" ]; then
+            printf '%s' "$TARGET_SHA" | grep -Eq '^[0-9a-f]{40}$' || fail "target_sha must be a full commit sha"
+          fi
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.5
+        env:
+          DEPLOY_SHA: ${{ inputs.target_sha || github.sha }}
+          SCRIPT_SHA: ${{ github.sha }}
+          DEPLOY_BRANCH: ${{ inputs.branch }}
+          DEPLOY_REHEARSAL: ${{ inputs.rehearsal }}
+          POSTGRES_PASSWORD: ${{ secrets.postgres_password }}
+          AWS_S3_BUCKET: ${{ inputs.aws_s3_bucket }}
+          AWS_REGION: ${{ inputs.aws_region }}
+        with:
+          host: ${{ secrets.host }}
+          username: ubuntu
+          key: ${{ secrets.ssh_key }}
+          timeout: 60s
+          command_timeout: 35m
+          envs: DEPLOY_SHA,SCRIPT_SHA,DEPLOY_BRANCH,DEPLOY_REHEARSAL,POSTGRES_PASSWORD,AWS_S3_BUCKET,AWS_REGION
+          script: |
+            set -euo pipefail
+            APP=/home/ubuntu/AgroPilot
+            STATE=/home/ubuntu/.agropilot-deploy
+            REPO=https://github.com/RoiAzrai/AgroPilot.git
+            mkdir -p "$STATE/scripts" "$STATE/logs"
+            chmod 700 "$STATE"
+
+            # deploy.sh reads the allowed branch from this file (default: main).
+            # A production run always removes it.
+            if [ "$DEPLOY_REHEARSAL" = true ]; then
+              printf '%s\n' "$DEPLOY_BRANCH" > "$STATE/allowed-branch"
+            else
+              rm -f "$STATE/allowed-branch"
+            fi
+
+            # A clean machine has no clone yet.
+            if [ ! -d "$APP/.git" ]; then
+              if ! command -v git >/dev/null 2>&1; then
+                sudo -n apt-get -o DPkg::Lock::Timeout=600 update -q
+                sudo -n apt-get -o DPkg::Lock::Timeout=600 install -y -q git
+              fi
+              git clone --quiet "$REPO" "$APP"
+            fi
+
+            # Fetch the commit and run the deploy script of the run's commit from a private copy.
+            git -C "$APP" fetch --prune origin "+refs/heads/$DEPLOY_BRANCH:refs/remotes/origin/$DEPLOY_BRANCH"
+            git -C "$APP" cat-file -e "$SCRIPT_SHA^{commit}"
+            git -C "$APP" cat-file -e "$DEPLOY_SHA^{commit}"
+            STAMP="$(date +%s)-${DEPLOY_SHA:0:7}"
+            SCRIPT="$STATE/scripts/deploy-$STAMP.sh"
+            LOG="$STATE/logs/deploy-$STAMP.log"
+            git -C "$APP" show "$SCRIPT_SHA:deploy/deploy.sh" > "$SCRIPT"
+
+            # Keep only the newest files.
+            ls -1t "$STATE"/scripts/deploy-*.sh 2>/dev/null | tail -n +11 | xargs -r rm -f -- || true
+            ls -1t "$STATE"/logs/*.log 2>/dev/null | tail -n +21 | xargs -r rm -f -- || true
+
+            # Run detached: if this SSH session drops, the deploy still finishes.
+            nohup bash "$SCRIPT" "$DEPLOY_SHA" > "$LOG" 2>&1 &
+            PID=$!
+            tail -n +1 -f --pid="$PID" "$LOG" &
+            TAIL_PID=$!
+            RC=0
+            wait "$PID" || RC=$?
+            wait "$TAIL_PID" || true
+            exit "$RC"

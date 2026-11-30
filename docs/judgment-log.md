@@ -824,3 +824,79 @@ and why.
   - "Season ended" from day 136, and then the PATCH is repeated.
   - A setup step that fails leaves the plot "Season ended", and the flow test
     fails, as it should.
+
+## 53. P3: one deploy run brings up the whole stack, PostgreSQL in Docker
+- **Decided (2026-11-29):** `deploy/deploy.sh` provisions the server on every run and
+  then deploys the commit. The full procedure, the runbook and the rehearsal are in
+  `deploy/README.md`.
+  - PostgreSQL 18 runs as the official `postgres:18` image: container
+    `agropilot-postgres`, named volume `agropilot-pgdata` at `/var/lib/postgresql` (the
+    18+ `VOLUME`), published on 127.0.0.1:5432. UTF8 with `C.UTF-8` (libc), like the
+    former native cluster. The script checks for exactly one mount.
+  - The database state is kept in marker files in `~/.agropilot-deploy/`, not in a
+    table (the schema is fixed): `db-initialized` and `db-bootstrap-pending`. A seed runs
+    only when native PostgreSQL is not installed, the volume is new or this pipeline's own,
+    and the database has no tables. The existing data is moved once, by hand, with
+    `pg_dump` and `pg_restore`, compared table by table in byte order.
+  - The units and the four `.env` files are heredocs in `deploy.sh`, so the commit whose
+    script runs decides what is installed, also during a rollback. They have the keys
+    of `.env.example` at 32b7fd4 and nothing more.
+  - Docker, Node 22 and npm come from Ubuntu 26.04's own packages. uv is pinned to
+    0.13.9. Every `uv` call uses Python 3.12 (`UV_PYTHON`), which replaces the 3.14
+    `.venv`s on the server.
+  - Provision checks everything first (exit 3, nothing changed). Then it writes, keeping
+    a backup of each replaced file. If it fails, it restores those files and leaves the
+    running services alone (new exit code 4).
+  - `npm run build` runs on every deploy.
+  - A rehearsal on a temporary server, without an IAM role and on a throwaway branch, can
+    run the same reusable workflow before the merge (optional, not performed: see 54).
+- **Why:** P3 asks for one run that works on a clean machine and on a server deployed 20
+  times, and for re-runs that put an older commit back.
+  - The automatic rollback runs the new script's steps on the old commit, so the new
+    units and `.env` files must run the old code. That is why no `.env` key may be added.
+  - Native PostgreSQL stays installed (masked) after the migration, so an empty
+    database is never seeded on the production server, even if a marker is lost.
+  - Python 3.12 is installed during provision, before `git reset`: a failed download
+    ends in exit 4, not in a failed release and a rollback that would fail the same way.
+  - When docker is installed but its daemon does not answer, the run refuses (exit 3)
+    before the state table, because a silent daemon looks like "no volume".
+- **Known limits and deviations (in the PR):**
+  - Port 3000 is open to everyone only during the demo window. Otherwise it is open
+    to one /32.
+  - The IAM role is `roi-agropilot-registry`.
+  - The registry connects as `agropilot`, the container's superuser.
+  - A re-run of a deploy from before this pipeline refuses (exit 3), because its
+    preflight requires native PostgreSQL.
+  - The frontend is down during each build.
+  - `POSTGRES_PASSWORD` is in the argv of the SSH session's shell while a deploy runs
+    (appleboy/ssh-action sends `envs` as `export` lines).
+
+## 54. P3: no rehearsal on a temporary server
+- **Decided (2026-11-30):** the rehearsal in `deploy/README.md` (R1-R8) was not run.
+  P3 does not require it. The section stays in the README as optional.
+- **What replaces it before the merge:** the migration runbook ends with read-only checks
+  on the production server (step 12): the P3 script's `--preflight` must print
+  `db: marker present` and exit 0, and `last-good-sha` must be 32b7fd4.
+- **Known limits (in the PR):** before the merge, these had not run on any real server:
+  - the clean-machine path,
+  - the first deploy of this pipeline (its first run is the production deploy),
+  - the automatic rollback (its first real run is the demo).
+  `deploy/README.md`, "Not yet run on a real server", lists the rest and what was
+  checked on a laptop only.
+
+## 55. P3: the first migration attempt failed on the locale check
+- **What failed (2026-11-30):** runbook step 7 (`--start-db`) created the volume and the
+  container, then `check_pg_locale` stopped with `ERROR: operator is not unique:
+  text || "char"`. `pg_database.datlocprovider` has the type `"char"`, and PostgreSQL 18
+  cannot choose a `||` for `text || "char"`. The same check runs in every deploy, so
+  the first P3 deploy would have failed too (exit 4).
+- **Recovery:** "The way back" parts 1 and 2: native PostgreSQL started again, all six
+  tables equal to the baseline, the registry answered. The container `agropilot-postgres`
+  stays stopped (`--restart=no`), and the volume `agropilot-pgdata` holds only an empty
+  cluster (no restore ran). The dump was copied to the laptop with the same sha256.
+- **Fix:** `datlocprovider::text` in that query. The other SQL statements in `deploy.sh`
+  only count rows. Tested on the server against `postgres:18` in a separate container
+  (`roi-pgtest`, port 55432): the old query fails the same way, and the fixed script
+  passes the database path (new volume, restore of the real dump, re-create on the
+  volume, export identical to the native baseline).
+- **Lesson:** no test ran the script's SQL against PostgreSQL 18 before production.
