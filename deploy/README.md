@@ -7,7 +7,8 @@ commit's** `deploy/deploy.sh` to a private folder and runs it detached (`nohup`)
 streaming its log back to the job. If the SSH session drops, the deploy still finishes.
 
 The same run is built to bring up a clean Ubuntu 26.04 instance and to redeploy a server
-that has been deployed many times. Neither path has run on a real server yet (see
+that has been deployed many times. The second path has run on the production server
+(2026-11-30). The clean-machine path has not run on a real server yet (see
 "Not yet run on a real server").
 
 ```text
@@ -141,6 +142,9 @@ a seed on the production server even if the marker is deleted by mistake.
   C that crashes a service on startup. C's job goes red and the automatic rollback
   puts B back. Then re-run B's job: it is green, `git -C ~/AgroPilot rev-parse HEAD`
   on the server is B, and `/health` answers. Finally, revert C on `main` (a green deploy).
+  Done on 2026-11-30 with one green deploy (93ffc9d) as B: C's job rolled back to it
+  (exit 1), the re-run of 93ffc9d was green and the server was on 93ffc9d, and the
+  revert of C on `main` deployed green.
 
 ## Recovery by exit code
 
@@ -150,7 +154,10 @@ a seed on the production server even if the marker is deleted by mistake.
   previous version and the services still run. Fix the cause and re-run the job.
 - **2:**
   1. EC2 SERVER: `tail -n 5 ~/.agropilot-deploy/history.log` and the newest log in
-     `~/.agropilot-deploy/logs/`.
+     `~/.agropilot-deploy/logs/`. If `uv sync` says `Permission denied`, look for files
+     not owned by `ubuntu`: `find ~/AgroPilot ! -user ubuntu`. This happened on the first
+     pipeline deploy (see "Known limits"). Fix the owner (`sudo chown -h ubuntu:ubuntu`)
+     before step 4: the rollback fails at the same step until then.
   2. EC2 SERVER: `sudo docker ps --filter name=agropilot-postgres` and
      `sudo docker exec agropilot-postgres pg_isready -h 127.0.0.1 -U agropilot -d registry`.
   3. If provision left changed files: `cat ~/.agropilot-deploy/provision-journal`, and
@@ -167,11 +174,7 @@ EC2 SERVER: `bash /home/ubuntu/AgroPilot/deploy/deploy.sh --preflight` runs the
 preflight and the database plan and changes nothing. Exit 0 means ready, 3 a problem
 (each one is printed). It does not check the three workflow inputs.
 
-Before P3 is merged, the clone is still on 32b7fd4, so that path holds the **old**
-script. Run the P3 copy from runbook step 1 instead:
-`bash ~/.agropilot-deploy/scripts/runbook.sh --preflight`. Before the migration it
-reports state A, as it should. After runbook step 11 it must print
-`db: marker present` and exit 0.
+On the production server it must print `db: marker present` and exit 0.
 
 ## Python and the frontend
 
@@ -193,11 +196,22 @@ registry at startup (idempotent).
 
 ## Port 3000
 
-The security group opens 3000 to one /32 by default. It is opened to `0.0.0.0/0` only
-for the demo and review window, and closed right after (see "Deviations"). 8000-8002 and
+Port 3000 is open to `0.0.0.0/0` until the P3 review ends. Then it is to be restricted
+to one /32, because the app has no authentication (see "Deviations"). 8000-8002 and
 5432 listen on 127.0.0.1 and are closed in the security group.
 
 ## Migration runbook: native PostgreSQL to the container (once, before merging P3)
+
+**Already done on the production server (2026-11-30), on the third attempt.**
+- Attempt 1 failed in step 7, in `check_pg_locale` (fixed in 009d7f2). It went back to
+  native with "The way back".
+- Attempt 2 was interrupted in step 5 by an orderly power-off of the instance. The
+  source of the power-off is unknown.
+- Attempt 3 succeeded. Steps 3 and 10 below include what it changed: the registry is
+  disabled in step 3 and enabled in step 10, so a restart cannot start it against an
+  empty database.
+
+The steps stay here as the record, and for a server that still runs native PostgreSQL.
 
 Paste the commands one at a time into an interactive bash. `<P3_SHA>` is the full sha of
 the p3 commit that will be merged: the head of the P3 pull request, with its checks
@@ -213,7 +227,7 @@ checks in step 12 with the new sha.
   password guard).
 - The variables `AWS_S3_BUCKET` and `AWS_REGION` are set.
 - You have read "Not yet run on a real server". The rehearsal is optional and was
-  not run. So step 13 is the first time this pipeline runs on any server.
+  not run.
 
 ### Before the maintenance window (no downtime)
 
@@ -232,16 +246,19 @@ checks in step 12 with the new sha.
    systemctl is-enabled docker
    sudo docker pull postgres:18
    ```
-   Expect `enabled`.
+   Expect `enabled`. On the production server apt could not reach
+   `security.ubuntu.com` over IPv6; it was run with `-o Acquire::ForceIPv4=true`.
 
 ### Maintenance window
 
-3. EC2 SERVER: stop writes.
+3. EC2 SERVER: stop writes. `disable` also keeps the registry down if the server
+   restarts during the window.
    ```bash
-   sudo systemctl stop registry
+   sudo systemctl disable --now registry
    systemctl is-active registry
+   systemctl is-enabled registry
    ```
-   Expect `inactive`.
+   Expect `inactive` and `disabled`.
 4. EC2 SERVER: baseline from native. Each table sorted by its key in byte order
    (`COLLATE "C"`), floats printed the same way on both sides.
    ```bash
@@ -311,7 +328,8 @@ checks in step 12 with the new sha.
 10. EC2 SERVER: mark the volume as the real data and start the registry (still the old code).
     ```bash
     touch ~/.agropilot-deploy/db-initialized
-    sudo systemctl start registry
+    sudo systemctl enable --now registry
+    systemctl is-enabled registry
     sleep 5
     curl -s -o /dev/null -w 'health %{http_code}\n' http://127.0.0.1:8000/health
     curl -s http://127.0.0.1:8000/v1/farms | python3 -c 'import json, sys; print("farms", len(json.load(sys.stdin)))'
@@ -321,7 +339,8 @@ checks in step 12 with the new sha.
     done
     curl -s -o /dev/null -w 'frontend %{http_code}\n' http://127.0.0.1:3000/
     ```
-    Expect health 200, the same farm count twice, every photo `200 image/...`, frontend 200.
+    Expect `enabled`, health 200, the same farm count twice, every photo `200 image/...`,
+    frontend 200.
 11. EC2 SERVER: a controlled reboot, to prove the state survives one before the merge.
     ```bash
     sudo reboot
@@ -358,7 +377,7 @@ checks in step 12 with the new sha.
    sudo systemctl unmask postgresql postgresql@18-main
    sudo systemctl enable --now postgresql
    rm -f ~/.agropilot-deploy/db-initialized
-   sudo systemctl start registry
+   sudo systemctl enable --now registry
    ```
 2. EC2 SERVER: prove native still holds the baseline.
    ```bash
@@ -397,7 +416,7 @@ sudo systemctl unmask postgresql postgresql@18-main
 sudo systemctl enable --now postgresql
 sudo -u postgres pg_restore --clean --if-exists --no-owner --role=agropilot -d registry < ~/migration/after-migration.dump && echo restore-ok
 rm -f ~/.agropilot-deploy/db-initialized
-sudo systemctl start registry
+sudo systemctl enable --now registry
 ```
 If P3 was already merged, the code must go back too: re-run the deploy job of 32b7fd4
 (its preflight now sees native PostgreSQL active). The container and its volume stay
@@ -446,16 +465,23 @@ Each run is a push to `p3-rehearsal` or a re-run of the last job, unless the tab
 
 ## Not yet run on a real server
 
-`deploy.sh` has no automated tests. Before the merge, none of these had run on any server:
+`deploy.sh` has no automated tests.
 
+Run on the production server (2026-11-30):
+- **The existing-server path.** The Python 3.12 `.venv`s are in use there.
+- **The first pipeline deploy (merge 93ffc9d) failed.** Files in `registry-service`,
+  mostly in `.venv`, were owned by root (origin unknown). `uv sync` stopped with
+  `Permission denied`, and the rollback failed at the same step (exit 2). After a manual
+  `chown` and a rebuild of the registry `.venv`, the re-run was green.
+- **The automatic rollback (exit 1) ran successfully** in the demo. Re-running the last
+  green deploy restored its commit, and the reverted `main` deployed green.
+
+Still not run on a real server:
 - **The clean-machine path:** apt, swap, uv, Docker, state F (new volume, seed, markers),
   and the clone done by the workflow.
-- **The first deploy of this pipeline:** its first run is the production deploy in
-  runbook step 13.
-- **The automatic rollback** (exit 1). Its first real run is the demo, unless the first
-  deploy fails.
-- Exit 4 (provision restores its files), the refusals B, D and E, a reboot with this
-  pipeline's units, and the swap of the 3.14 `.venv`s for 3.12 on the server.
+- Exit 4 (provision restores its files), and the refusals B, D and E.
+- A separate reboot test after a pipeline deploy. The reboot in runbook step 11 was before
+  the first pipeline deploy, with the old code.
 
 Checked on a laptop only, with dummy values (2026-11-30):
 - `bash -n deploy/deploy.sh`.
@@ -466,9 +492,9 @@ Checked on a laptop only, with dummy values (2026-11-30):
 
 ## Deviations from the task (state them in the PR)
 
-- **Port 3000** is open to the internet only during the demo and review window. Otherwise it
-  is open to one /32. Reason: there is no authentication, so anyone can change the data
-  and upload photos to S3, and the role has no `s3:DeleteObject` to clean up.
+- **Port 3000** is open to the internet (`0.0.0.0/0`) until the P3 review ends. Then it
+  is to be restricted to one /32. Reason: there is no authentication, so anyone can change
+  the data and upload photos to S3, and the role has no `s3:DeleteObject` to clean up.
 - **IAM role name:** `roi-agropilot-registry`, not `agropilot-registry`.
 - **The registry connects as a database superuser:** `agropilot` is the container's
   `POSTGRES_USER`. There is no second, less privileged role.
@@ -485,3 +511,9 @@ Checked on a laptop only, with dummy values (2026-11-30):
   server are overwritten on the next deploy.
 - `uv sync --locked` installs the dev dependency group too (as before P3).
 - No automatic schema migrations. No notifications: check the GitHub Actions job.
+- `deploy.sh` does not check file ownership. A file in the repo that `ubuntu` cannot
+  delete stops `uv sync`, and the rollback then fails at the same step (exit 2). See
+  "Recovery by exit code".
+- `deploy.sh` does not force IPv4 for apt. On the production server apt could not reach
+  `security.ubuntu.com` over IPv6. It did not matter for the deploys, because all
+  packages were already installed.
