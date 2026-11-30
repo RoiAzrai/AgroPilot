@@ -56,10 +56,6 @@ def utc_now() -> datetime:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    # DEMO BREAK (P3 rollback demo). Temporary: revert right after the demo.
-    # Only production points at the real Open-Meteo; CI and the e2e job never do.
-    if "api.open-meteo.com" in settings.provider_base_url:  # pragma: no cover
-        raise RuntimeError("DEMO BREAK: weather-service refuses to start (P3 rollback demo)")
     # make_client and utc_now are looked up at call time, so tests can replace them.
     async with make_client(settings) as client:
         app.state.cache = ForecastCache(
