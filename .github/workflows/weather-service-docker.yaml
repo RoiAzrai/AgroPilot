@@ -1,0 +1,33 @@
+name: weather-service-docker
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: weather-service / docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image
+        run: docker build -t weather:ci services/weather-service
+
+      - name: Run container and wait for /health
+        run: |
+          docker run -d --name weather -p 8001:8001 \
+            -e PROVIDER_BASE_URL=http://provider.invalid weather:ci
+          end=$((SECONDS + 30))
+          while [ "$SECONDS" -lt "$end" ]; do
+            code=$(curl -s -o /dev/null --max-time 2 -w '%{http_code}' http://127.0.0.1:8001/health || true)
+            [ "$code" = 200 ] && exit 0
+            sleep 1
+          done
+          echo "::error::/health did not return 200 within 30 seconds"
+          docker logs weather
+          exit 1

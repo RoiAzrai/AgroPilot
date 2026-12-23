@@ -1,5 +1,9 @@
 # Production deploy
 
+> **Replaced by Docker Compose** ([compose/README.md](compose/README.md)). This page
+> describes the earlier systemd deploy (`deploy.sh`). Its server no longer exists; the page
+> is kept as history.
+
 Every push to `main` runs `.github/workflows/deploy.yaml`, which calls
 `.github/workflows/deploy-reusable.yaml`. It connects over SSH to the EC2 server,
 clones the repo if this is a clean machine, fetches the pushed commit, copies **that
