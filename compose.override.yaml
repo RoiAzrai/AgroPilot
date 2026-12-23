@@ -1,0 +1,4 @@
+services:
+  registry:
+    volumes:
+      - ~/.aws:/root/.aws:ro
