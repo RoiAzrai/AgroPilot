@@ -3,8 +3,6 @@ name: weather-service-docker
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
 
 permissions:
   contents: read
@@ -12,19 +10,15 @@ permissions:
 jobs:
   smoke:
     name: weather-service / docker
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - &checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - &build
-        name: Build image
+      - name: Build image
         run: docker build -t weather:ci services/weather-service
 
-      - &health
-        name: Run container and wait for /health
+      - name: Run container and wait for /health
         run: |
           docker run -d --name weather -p 8001:8001 \
             -e PROVIDER_BASE_URL=http://provider.invalid weather:ci
@@ -37,23 +31,3 @@ jobs:
           echo "::error::/health did not return 200 within 30 seconds"
           docker logs weather
           exit 1
-
-  publish:
-    name: weather-service / publish
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: dockerhub
-    steps:
-      - *checkout
-      - *build
-      - *health   # the pushed image is the one that was just checked
-
-      - name: Push to Docker Hub
-        env:
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          image=dockerazrai/weather-service:${GITHUB_SHA}
-          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u dockerazrai --password-stdin
-          docker tag weather:ci "$image"
-          docker push "$image"

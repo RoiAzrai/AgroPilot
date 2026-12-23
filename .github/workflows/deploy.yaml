@@ -1,7 +1,8 @@
 name: deploy
 
-# Every push to main deploys that commit to production (deploy/README.md).
-# Re-running an older green run puts its commit back on the server.
+# Every push to main builds the four images, tagged with the commit, and deploys them to
+# production with Docker Compose (deploy/compose/README.md). Re-running an older green
+# run puts its commit back on the server.
 
 on:
   push:
@@ -14,15 +15,54 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+env:
+  DOCKERHUB_USER: dockerazrai
+
 jobs:
+  build:
+    name: build / ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: dockerhub
+    strategy:
+      matrix:
+        service: [registry-service, weather-service, planner-service, frontend]
+    steps:
+      - uses: actions/checkout@v7
+
+      # A tag that exists is never overwritten: a re-run deploys the same image.
+      - name: Build and push
+        env:
+          SERVICE: ${{ matrix.service }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USER" --password-stdin
+          image=$DOCKERHUB_USER/$SERVICE:$GITHUB_SHA
+          if docker manifest inspect "$image" >/dev/null 2>&1; then
+            echo "$image exists, not building"
+            exit 0
+          fi
+          docker build -t "$image" "services/$SERVICE"
+          docker push "$image"
+
   deploy:
-    uses: ./.github/workflows/deploy-reusable.yaml
-    with:
-      branch: main
-      rehearsal: false
-      aws_s3_bucket: ${{ vars.AWS_S3_BUCKET }}
-      aws_region: ${{ vars.AWS_REGION }}
-    secrets:
-      host: ${{ secrets.EC2_HOST }}
-      ssh_key: ${{ secrets.EC2_SSH_KEY }}
-      postgres_password: ${{ secrets.POSTGRES_PASSWORD }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Deploy with Compose
+        env:
+          HOST: ${{ secrets.EC2_HOST }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          IMAGE_TAG: ${{ github.sha }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          AWS_S3_BUCKET: ${{ vars.AWS_S3_BUCKET }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          install -m 600 /dev/null "$RUNNER_TEMP/key"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/key"
+          deploy/compose/deploy-compose.sh "$HOST" "$RUNNER_TEMP/key"

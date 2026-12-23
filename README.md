@@ -61,7 +61,7 @@ GitHub Actions
 |  127.0.0.1 only:        registry :8000                 |
 |                         weather  :8001                 |
 |                         planner  :8002                 |
-|                         PostgreSQL :5432 (Docker)      |
+|                         PostgreSQL (no host port)      |
 |                                                        |
 +--------------------------------------------------------+
    |  IAM role (no access keys)
@@ -71,11 +71,11 @@ S3 bucket (plot photos)
 
 | Part | How we use it |
 | --- | --- |
-| EC2 | One server runs the whole system. `systemd` runs the four services. |
+| EC2 | One server runs the whole system with Docker Compose. |
 | Elastic IP | A fixed public address |
 | Security group | Ports 22 and 3000 and ping (ICMP) are open. No rule for 8000-8002 or 5432. Port 3000 is open to everyone until the P3 review ends. |
 | IAM role | `roi-agropilot-registry`, allowed only `s3:PutObject` and `s3:GetObject` on the bucket |
-| PostgreSQL | Official `postgres:18` container. The data is in the volume `agropilot-pgdata`. |
+| PostgreSQL | Official `postgres:18.7` image, the `db` service. The data is in the volume `agropilot_pgdata18`. |
 
 ## Plot photos (S3)
 
@@ -160,36 +160,36 @@ test, North block's planting date is moved into its growing season.
 Merge to main
    |
    v
-GitHub Actions --SSH--> EC2: deploy/deploy.sh
+GitHub Actions: build the 4 images, tag = commit sha, push to Docker Hub
    |
    v
-1. Check the server and the inputs
-2. Install what is missing, write .env files and services
-3. Start PostgreSQL in Docker
-4. Check out this commit, install dependencies, build
-5. Restart the four services
-6. Health checks, then watch for 10 seconds
+GitHub Actions --SSH--> EC2: compose files + .env files, then server.sh
+   |
+   v
+1. Pull the images, check the database password
+2. docker compose up -d --wait
+3. Check the database and an existing photo (S3)
    |
    +-- healthy --> SUCCESS (green job)
    |
-   +-- failed  --> roll back to the last good commit (red job)
+   +-- failed  --> roll back to the last good release (red job)
                      |
                      +-- rollback also fails --> manual repair
 ```
 
-- One run is built to set up a clean server and to update an existing one.
 - Only one deploy runs at a time.
 - **Go back to an earlier version:** re-run an earlier green `deploy` run in the Actions
-  tab. The server returns to that commit, and `main` does not change.
+  tab. Only runs that deployed with Compose.
 
 | GitHub setting | Type |
 | --- | --- |
 | `EC2_HOST`, `EC2_SSH_KEY`, `POSTGRES_PASSWORD` | Actions secrets |
 | `AWS_S3_BUCKET`, `AWS_REGION` | Actions variables |
+| `DOCKERHUB_TOKEN` | secret of the `dockerhub` environment |
 
-Before the first run, the server needs SSH access as `ubuntu` with passwordless `sudo`,
-the IAM role and the security group. Exit codes and recovery:
-[deploy/README.md](deploy/README.md).
+Details, exit codes and local development:
+[deploy/compose/README.md](deploy/compose/README.md). The systemd deploy that came before
+is described in [deploy/README.md](deploy/README.md).
 
 ## Proven in production
 
@@ -261,7 +261,6 @@ Open http://localhost:3000. Run a backend service's tests from its folder with
 ## Known limits
 
 - The app has no login.
-- The deploy script does not check file ownership on the server.
 - Each deploy causes a short downtime.
 - No automatic database schema changes, and no notifications.
 - The registry connects to PostgreSQL as the container's superuser.

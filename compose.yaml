@@ -1,22 +1,40 @@
+name: agropilot
+
+# Applied to every service: come back after a reboot, and keep the logs bounded.
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   db:
-    image: postgres:17
+    <<: *common
+    image: postgres:18.7
     environment:
       POSTGRES_USER: agropilot
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: registry
+      # Used only when an empty volume is initialized.
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8 --locale-provider=libc
     volumes:
-      - pgdata17:/var/lib/postgresql/data
+      - pgdata18:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agropilot -d registry"]
+      # -h: over TCP. While an empty volume is initialized, a temporary server answers
+      # on the socket only, and must not count as healthy.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agropilot -d registry"]
       interval: 2s
       retries: 15
 
   registry:
-    image: ${DOCKERHUB_USER}/registry-service:b7659e3
+    <<: *common
+    image: ${DOCKERHUB_USER}/registry-service:${IMAGE_TAG:?set IMAGE_TAG}
     env_file: ./services/registry-service/.env
     environment:
-      DATABASE_URL: postgresql://agropilot:${POSTGRES_PASSWORD}@db:5432/registry
+      # The password goes into a URL as is, so it must be URL-safe.
+      DATABASE_URL: postgresql+psycopg://agropilot:${POSTGRES_PASSWORD}@db:5432/registry
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -29,13 +47,20 @@ services:
       retries: 10
 
   weather:
-    image: ${DOCKERHUB_USER}/weather-service:b7659e3
+    <<: *common
+    image: ${DOCKERHUB_USER}/weather-service:${IMAGE_TAG:?set IMAGE_TAG}
     env_file: ./services/weather-service/.env
     ports:
       - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   planner:
-    image: ${DOCKERHUB_USER}/planner-service:b7659e3
+    <<: *common
+    image: ${DOCKERHUB_USER}/planner-service:${IMAGE_TAG:?set IMAGE_TAG}
     env_file: ./services/planner-service/.env
     environment:
       REGISTRY_URL: http://registry:8000
@@ -47,9 +72,15 @@ services:
         condition: service_healthy
       weather:
         condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   frontend:
-    image: ${DOCKERHUB_USER}/frontend:b7659e3
+    <<: *common
+    image: ${DOCKERHUB_USER}/frontend:${IMAGE_TAG:?set IMAGE_TAG}
     environment:
       REGISTRY_URL: http://registry:8000
       WEATHER_URL: http://weather:8001
@@ -67,6 +98,12 @@ services:
         condition: service_started
       planner:
         condition: service_started
+    healthcheck:
+      # node:22-slim has no curl; Node has fetch.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
 
 volumes:
-  pgdata17:
+  pgdata18:
