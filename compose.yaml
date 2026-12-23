@@ -48,5 +48,25 @@ services:
       weather:
         condition: service_started
 
+  frontend:
+    image: ${DOCKERHUB_USER}/frontend:b7659e3
+    environment:
+      REGISTRY_URL: http://registry:8000
+      WEATHER_URL: http://weather:8001
+      PLANNER_URL: http://planner:8002
+      REGISTRY_TIMEOUT_MS: 5000
+      PLANNER_TIMEOUT_MS: 12000
+      HEALTH_TIMEOUT_MS: 2000
+      PHOTO_TIMEOUT_MS: 45000
+    ports:
+      - "3000:3000"
+    depends_on:
+      registry:
+        condition: service_healthy
+      weather:
+        condition: service_started
+      planner:
+        condition: service_started
+
 volumes:
   pgdata17:
